@@ -22,6 +22,8 @@ public interface UserRepository extends JpaRepository<User, String> {
 
     Optional<User> findByIdAndCompanyId(String id, String companyId);
 
+    List<User> findByCompanyIdAndRole(String companyId, UserRole role);
+
     @Query("""
             SELECT u
             FROM User u

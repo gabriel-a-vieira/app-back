@@ -56,6 +56,28 @@ public final class AppointmentCalendarEvents {
     }
 
     /**
+     * Same entry (UID/SEQUENCE) as seen by the professional: what matters there is
+     * who is coming, not which company it is.
+     */
+    public static CalendarEvent forProfessional(CalendarEvent event, String clientName, String serviceNames, String clientNotes) {
+
+        StringBuilder description = new StringBuilder();
+
+        if (isNotBlank(serviceNames)) {
+            description.append("Servicos: ").append(serviceNames);
+        }
+
+        if (isNotBlank(clientNotes)) {
+            appendSeparated(description, "\n", "Observacoes: " + clientNotes);
+        }
+
+        return new CalendarEvent(event.uid(), event.sequence(), event.startAt(), event.endAt(),
+                isNotBlank(clientName) ? clientName : "Agendamento",
+                description.isEmpty() ? null : description.toString(),
+                event.location(), event.cancelled());
+    }
+
+    /**
      * "Rua X, 123 - Bairro, Cidade - UF", skipping missing parts; null when
      * there's nothing to show.
      */

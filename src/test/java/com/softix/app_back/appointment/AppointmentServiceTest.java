@@ -24,6 +24,7 @@ import com.softix.app_back.shared.exception.BusinessException;
 import com.softix.app_back.user.User;
 import com.softix.app_back.user.UserRepository;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -33,6 +34,7 @@ import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.softix.app_back.config.JWTUserData;
 
 import java.time.DayOfWeek;
@@ -110,6 +112,12 @@ class AppointmentServiceTest {
     private static final String COMPANY_ID = "company-1";
     private static final String OTHER_COMPANY_ID = "company-2";
     private static final String APPOINTMENT_ID = "appt-1";
+
+    @BeforeEach
+    void useARealNotifier() {
+        ReflectionTestUtils.setField(appointmentService, "appointmentNotifier",
+                new AppointmentNotifier(userRepository, companyRepository, appointmentServiceItemRepository, notificationService));
+    }
 
     @AfterEach
     void clearSecurityContext() {

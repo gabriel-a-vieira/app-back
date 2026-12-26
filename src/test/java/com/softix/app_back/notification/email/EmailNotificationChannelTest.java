@@ -1,6 +1,7 @@
 package com.softix.app_back.notification.email;
 
 import com.softix.app_back.calendar.CalendarInviteBuilder;
+import com.softix.app_back.notification.NotificationAudience;
 import com.softix.app_back.notification.NotificationEvent;
 import com.softix.app_back.notification.NotificationEventType;
 import com.softix.app_back.shared.email.EmailMessage;
@@ -119,6 +120,58 @@ class EmailNotificationChannelTest {
         doThrow(new EmailSendException("Brevo fora")).when(emailSender).send(any());
 
         assertThatCode(() -> channel.send(event(NotificationEventType.APPOINTMENT_CREATED, "cliente@teste.com"))).doesNotThrowAnyException();
+    }
+
+    private NotificationEvent staffEvent(NotificationEventType type, NotificationAudience audience) {
+        return event(type, "equipe@teste.com").toBuilder()
+                .audience(audience)
+                .clientName("Maria <b>Silva</b>")
+                .clientNotes("<a href=\"http://golpe.com\">clique</a>")
+                .clientPrefersSilence(true)
+                .changedByClient(true)
+                .previousStartAt(LocalDateTime.of(2026, 11, 9, 9, 0))
+                .build();
+    }
+
+    @Test
+    void send_toTheProfessionalShowsTheClientAndInvitesThem() {
+
+        channel.send(staffEvent(NotificationEventType.APPOINTMENT_CREATED, NotificationAudience.PROFESSIONAL));
+
+        EmailMessage sent = sent();
+        assertThat(sent.subject()).startsWith("Novo agendamento - Maria").endsWith("10/11/2026 as 14:30");
+        assertThat(sent.htmlContent()).contains("pelo cliente").contains("Servico Z").contains("silencio").doesNotContain("Horario anterior");
+
+        String ics = new String(sent.attachments().get(0).content(), StandardCharsets.UTF_8);
+        assertThat(ics).contains("METHOD:REQUEST").contains("SUMMARY:Maria");
+    }
+
+    @Test
+    void send_escapesWhatTheClientTyped() {
+
+        channel.send(staffEvent(NotificationEventType.APPOINTMENT_CREATED, NotificationAudience.PROFESSIONAL));
+
+        assertThat(sent().htmlContent()).doesNotContain("<a href=\"http://golpe.com").doesNotContain("<b>Silva").contains("&lt;b&gt;Silva");
+    }
+
+    @Test
+    void send_toAnAdminHasNoCalendarInvite() {
+
+        channel.send(staffEvent(NotificationEventType.APPOINTMENT_RESCHEDULED, NotificationAudience.COMPANY_ADMIN));
+
+        EmailMessage sent = sent();
+        assertThat(sent.attachments()).isEmpty();
+        assertThat(sent.htmlContent()).contains("09/11/2026 as 09:00").contains("10/11/2026 as 14:30").doesNotContain("calendar.google.com");
+    }
+
+    @Test
+    void send_reassignedRemovesTheEntryFromThePreviousProfessionalsCalendar() {
+
+        channel.send(staffEvent(NotificationEventType.APPOINTMENT_REASSIGNED, NotificationAudience.PROFESSIONAL));
+
+        EmailMessage sent = sent();
+        assertThat(sent.htmlContent()).contains("transferido").contains("Novo profissional");
+        assertThat(new String(sent.attachments().get(0).content(), StandardCharsets.UTF_8)).contains("METHOD:CANCEL");
     }
 
 }

@@ -17,6 +17,9 @@ public class NotificationEvent {
 
     NotificationEventType type;
 
+    @Builder.Default
+    NotificationAudience audience = NotificationAudience.CLIENT;
+
     String recipientEmail;
     String recipientName;
 
@@ -26,6 +29,14 @@ public class NotificationEvent {
     String companyAddress;
     String professionalName;
     String serviceNames;
+
+    /** Client data, only shown to the staff. */
+    String clientName;
+    String clientNotes;
+    boolean clientPrefersSilence;
+
+    /** True when the client made the change, false when the company did. */
+    boolean changedByClient;
 
     LocalDateTime appointmentStartAt;
     LocalDateTime appointmentEndAt;

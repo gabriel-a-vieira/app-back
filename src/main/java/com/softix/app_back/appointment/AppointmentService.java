@@ -14,25 +14,18 @@ import com.softix.app_back.company.Company;
 import com.softix.app_back.company.CompanyRepository;
 import com.softix.app_back.client.ClientRepository;
 import com.softix.app_back.client.ClientService;
-import com.softix.app_back.notification.NotificationEvent;
-import com.softix.app_back.notification.NotificationEventType;
-import com.softix.app_back.notification.NotificationService;
 import com.softix.app_back.professional.Professional;
 import com.softix.app_back.professional.ProfessionalRepository;
 import com.softix.app_back.schedule_block.ScheduleBlock;
 import com.softix.app_back.schedule_block.ScheduleBlockRepository;
 import com.softix.app_back.service_offering.ServiceOffering;
 import com.softix.app_back.service_offering.ServiceOfferingRepository;
-import com.softix.app_back.user.User;
-import com.softix.app_back.user.UserRepository;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import com.softix.app_back.shared.exception.BusinessException;
 import utils.security.SecurityUtils;
 
@@ -75,9 +68,7 @@ public class AppointmentService {
 
     private final AppointmentMapper appointmentMapper;
 
-    private final UserRepository userRepository;
-
-    private final NotificationService notificationService;
+    private final AppointmentNotifier appointmentNotifier;
 
     private final CalendarInviteBuilder calendarInviteBuilder;
 
@@ -138,7 +129,7 @@ public class AppointmentService {
 
         saveServiceItems(appointment, services, companyId);
 
-        notifyAppointment(appointment, services, NotificationEventType.APPOINTMENT_CREATED, null);
+        appointmentNotifier.created(appointment, services);
 
         return appointmentMapper.toDTO(appointment);
 
@@ -158,6 +149,7 @@ public class AppointmentService {
 
         LocalDateTime previousStartAt = appointment.getStartAt();
         AppointmentStatus previousStatus = appointment.getStatus();
+        Professional previousProfessional = appointment.getProfessional();
 
         LocalDateTime startAt = dto.getStartAt();
         LocalDateTime endAt = calculateEndAt(startAt, services);
@@ -189,11 +181,7 @@ public class AppointmentService {
 
         saveServiceItems(appointment, services, companyId);
 
-        if (newStatus == AppointmentStatus.CANCELLED && previousStatus != AppointmentStatus.CANCELLED) {
-            notifyAppointment(appointment, services, NotificationEventType.APPOINTMENT_CANCELLED, null);
-        } else if (!startAt.equals(previousStartAt)) {
-            notifyAppointment(appointment, services, NotificationEventType.APPOINTMENT_RESCHEDULED, previousStartAt);
-        }
+        appointmentNotifier.updated(appointment, services, previousStartAt, previousProfessional, previousStatus);
 
         return appointmentMapper.toDTO(appointment);
 
@@ -234,7 +222,7 @@ public class AppointmentService {
         appointmentRepository.saveAll(appointments);
 
         for (Appointment appointment : toNotify) {
-            notifyAppointment(appointment, null, NotificationEventType.APPOINTMENT_CANCELLED, null);
+            appointmentNotifier.cancelled(appointment);
         }
 
     }
@@ -503,7 +491,7 @@ public class AppointmentService {
 
         saveServiceItems(appointment, services, request.getCompanyId());
 
-        notifyAppointment(appointment, services, NotificationEventType.APPOINTMENT_CREATED, null);
+        appointmentNotifier.created(appointment, services);
 
         return appointmentMapper.toCustomerDTO(appointment);
 
@@ -545,7 +533,7 @@ public class AppointmentService {
 
         appointmentRepository.save(appointment);
 
-        notifyAppointment(appointment, null, NotificationEventType.APPOINTMENT_CANCELLED, null);
+        appointmentNotifier.cancelled(appointment);
 
     }
 
@@ -578,8 +566,8 @@ public class AppointmentService {
                 appointment.getVersion(),
                 appointment.getStartAt(),
                 appointment.getEndAt(),
-                companyName(company),
-                professionalName(appointment),
+                AppointmentNotifier.companyName(company),
+                AppointmentNotifier.professionalName(appointment),
                 serviceNames,
                 AppointmentCalendarEvents.formatAddress(company != null ? company.getAddress() : null),
                 false);
@@ -588,86 +576,6 @@ public class AppointmentService {
                 calendarInviteBuilder.buildGoogleCalendarUrl(event),
                 calendarInviteBuilder.buildFile(event),
                 "agendamento.ics");
-
-    }
-
-    /**
-     * Builds the notification payload and hands it to NotificationService,
-     * deferred to run only after this transaction actually commits -- a call
-     * fired mid-transaction (NotificationService.notify is async) could
-     * otherwise notify for an appointment change that later gets rolled
-     * back. Silently skips when the client has no linked User or that user
-     * has no email -- notification is best-effort, not a requirement to
-     * complete the booking/cancel/reschedule.
-     */
-    private void notifyAppointment(Appointment appointment, List<ServiceOffering> services, NotificationEventType type, LocalDateTime previousStartAt) {
-
-        Client client = appointment.getClient();
-
-        if (client == null || client.getUserId() == null || client.getUserId().isBlank()) {
-            return;
-        }
-
-        User user = userRepository.findById(client.getUserId()).orElse(null);
-
-        if (user == null || user.getEmail() == null || user.getEmail().isBlank()) {
-            return;
-        }
-
-        String recipientName = client.getPerson() != null && StringUtils.isNotBlank(client.getPerson().getName())
-                ? client.getPerson().getName()
-                : user.getName();
-
-        String serviceNames = services == null ? "" : services.stream().map(ServiceOffering::getName).collect(Collectors.joining(", "));
-
-        Company company = companyRepository.findById(appointment.getCompanyId()).orElse(null);
-
-        NotificationEvent event = NotificationEvent.builder()
-                .type(type)
-                .recipientEmail(user.getEmail())
-                .recipientName(recipientName)
-                .appointmentId(appointment.getId())
-                .companyName(companyName(company))
-                .companyAddress(AppointmentCalendarEvents.formatAddress(company != null ? company.getAddress() : null))
-                .professionalName(professionalName(appointment))
-                .serviceNames(serviceNames)
-                .appointmentStartAt(appointment.getStartAt())
-                .appointmentEndAt(appointment.getEndAt())
-                .previousStartAt(previousStartAt)
-                .build();
-
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    // @Version is only bumped at flush, so it's read here, after
-                    // commit, to get the value the calendar invite SEQUENCE needs
-                    notificationService.notify(event.toBuilder().appointmentVersion(appointment.getVersion()).build());
-                }
-            });
-
-        } else {
-            notificationService.notify(event.toBuilder().appointmentVersion(appointment.getVersion()).build());
-        }
-
-    }
-
-    private String professionalName(Appointment appointment) {
-
-        return appointment.getProfessional() != null && appointment.getProfessional().getPerson() != null
-                ? appointment.getProfessional().getPerson().getName()
-                : "";
-
-    }
-
-    private String companyName(Company company) {
-
-        if (company == null) {
-            return "";
-        }
-
-        return StringUtils.isNotBlank(company.getTradeName()) ? company.getTradeName() : company.getLegalName();
 
     }
 
