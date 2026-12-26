@@ -63,7 +63,7 @@ jobs:
       - name: Salvar .jar como artefato
         uses: actions/upload-artifact@v4
         with:
-          name: app-back-jar
+          name: schedule-app-back-jar
           path: target/*.jar
           retention-days: 14
 

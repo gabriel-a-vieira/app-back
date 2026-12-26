@@ -1,4 +1,4 @@
-# app-back — Backend do Schedule App
+# schedule_app_back — Backend do Schedule App
 
 Contexto geral do produto em `../CLAUDE.md`. Este arquivo cobre convenções específicas do backend.
 

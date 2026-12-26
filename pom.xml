@@ -9,9 +9,9 @@
 		<relativePath/> <!-- lookup parent from repository -->
 	</parent>
 	<groupId>com.softix</groupId>
-	<artifactId>app-back</artifactId>
+	<artifactId>schedule_app_back</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name>app-back</name>
+	<name>schedule_app_back</name>
 	<description>Calendar App</description>
 	<url/>
 	<licenses>
