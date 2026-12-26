@@ -1,6 +1,8 @@
 package com.softix.app_back.appointment;
 
 import com.softix.app_back.appointment.customer_appointment.CustomerAppointmentCalendarDTO;
+import com.softix.app_back.appointment.customer_appointment.CustomerAppointmentRequest;
+import com.softix.app_back.client.ClientService;
 import com.softix.app_back.availability.Availability;
 import com.softix.app_back.calendar.CalendarInviteBuilder;
 import com.softix.app_back.company.Company;
@@ -14,6 +16,8 @@ import com.softix.app_back.notification.NotificationService;
 import com.softix.app_back.person.Person;
 import com.softix.app_back.professional.Professional;
 import com.softix.app_back.professional.ProfessionalRepository;
+import com.softix.app_back.schedule_block.ScheduleBlock;
+import com.softix.app_back.schedule_block.ScheduleBlockRepository;
 import com.softix.app_back.service_offering.ServiceOffering;
 import com.softix.app_back.service_offering.ServiceOfferingRepository;
 import com.softix.app_back.shared.exception.BusinessException;
@@ -68,6 +72,9 @@ class AppointmentServiceTest {
     private AvailabilityRepository availabilityRepository;
 
     @Mock
+    private ScheduleBlockRepository scheduleBlockRepository;
+
+    @Mock
     private AppointmentRepository appointmentRepository;
 
     @Mock
@@ -78,6 +85,9 @@ class AppointmentServiceTest {
 
     @Mock
     private AppointmentMapper appointmentMapper;
+
+    @Mock
+    private ClientService clientService;
 
     @Mock
     private CompanyRepository companyRepository;
@@ -461,6 +471,161 @@ class AppointmentServiceTest {
                 PROFESSIONAL_ID, date, List.of(SERVICE_ID), COMPANY_ID, null);
 
         assertThat(slots).containsExactly("09:00", "09:15", "09:30");
+    }
+
+    private ScheduleBlock block(LocalDateTime startAt, LocalDateTime endAt) {
+        ScheduleBlock block = new ScheduleBlock();
+        block.setStartAt(startAt);
+        block.setEndAt(endAt);
+        return block;
+    }
+
+    @Test
+    void findAvailableSlots_hidesOnlyTheSlotsThatTouchABlock() {
+
+        LocalDate date = LocalDate.now().plusDays(30);
+        buildAvailabilityForSlots(date, LocalTime.of(9, 0), LocalTime.of(12, 0));
+
+        when(scheduleBlockRepository.findOverlapping(COMPANY_ID, PROFESSIONAL_ID, date.atStartOfDay(), date.plusDays(1).atStartOfDay()))
+                .thenReturn(List.of(block(date.atTime(10, 0), date.atTime(11, 0))));
+
+        List<String> slots = appointmentService.findAvailableSlots(PROFESSIONAL_ID, date, List.of(SERVICE_ID), COMPANY_ID, null);
+
+        // 30-minute service: 09:30 ends exactly when the block starts, 11:00 starts exactly when it ends
+        assertThat(slots).containsExactly("09:00", "09:15", "09:30", "11:00", "11:15", "11:30");
+    }
+
+    @Test
+    void findAvailableSlots_isEmptyWhenAMultiDayBlockCoversTheDate() {
+
+        LocalDate date = LocalDate.now().plusDays(30);
+        buildAvailabilityForSlots(date, LocalTime.of(9, 0), LocalTime.of(12, 0));
+
+        when(scheduleBlockRepository.findOverlapping(any(), any(), any(), any()))
+                .thenReturn(List.of(block(date.minusDays(3).atStartOfDay(), date.plusDays(3).atStartOfDay())));
+
+        assertThat(appointmentService.findAvailableSlots(PROFESSIONAL_ID, date, List.of(SERVICE_ID), COMPANY_ID, null)).isEmpty();
+    }
+
+    private void buildAvailabilityForSlots(LocalDate date, LocalTime start, LocalTime end) {
+
+        Professional professional = new Professional();
+        professional.setId(PROFESSIONAL_ID);
+
+        ServiceOffering service = new ServiceOffering();
+        service.setId(SERVICE_ID);
+        service.setDurationMinutes(30);
+
+        Availability availability = new Availability();
+        availability.setStartTime(start);
+        availability.setEndTime(end);
+
+        when(professionalRepository.findByIdAndCompanyId(PROFESSIONAL_ID, COMPANY_ID)).thenReturn(Optional.of(professional));
+        when(serviceOfferingRepository.findByIdInAndCompanyId(List.of(SERVICE_ID), COMPANY_ID)).thenReturn(List.of(service));
+        when(availabilityRepository.findByProfessionalIdAndDayWeekAndCompanyIdOrderByStartTimeAsc(PROFESSIONAL_ID, date.getDayOfWeek(), COMPANY_ID))
+                .thenReturn(List.of(availability));
+    }
+
+    @Test
+    void save_throwsWhenThePeriodIsBlocked() {
+
+        LocalDateTime startAt = LocalDate.now().plusDays(30).atTime(10, 0);
+        AppointmentDTO dto = buildValidDto(startAt);
+
+        when(scheduleBlockRepository.findOverlapping(COMPANY_ID, PROFESSIONAL_ID, startAt, startAt.plusMinutes(30)))
+                .thenReturn(List.of(block(startAt, startAt.plusHours(2))));
+
+        assertThatThrownBy(() -> appointmentService.save(dto))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("bloqueado");
+        verify(appointmentRepository, never()).save(any());
+    }
+
+    @Test
+    void saveCustomer_throwsWhenThePeriodIsBlocked() {
+
+        LocalDateTime startAt = LocalDate.now().plusDays(30).atTime(10, 0);
+        buildAvailabilityForSlots(startAt.toLocalDate(), LocalTime.of(9, 0), LocalTime.of(12, 0));
+
+        CustomerAppointmentRequest request = new CustomerAppointmentRequest();
+        request.setCompanyId(COMPANY_ID);
+        request.setProfessionalId(PROFESSIONAL_ID);
+        request.setServiceIds(List.of(SERVICE_ID));
+        request.setStartAt(startAt);
+
+        when(scheduleBlockRepository.findOverlapping(COMPANY_ID, PROFESSIONAL_ID, startAt, startAt.plusMinutes(30)))
+                .thenReturn(List.of(block(startAt, startAt.plusHours(2))));
+
+        assertThatThrownBy(() -> appointmentService.saveCustomer(request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("bloqueado");
+        verify(appointmentRepository, never()).save(any());
+    }
+
+    private Appointment existingAppointment(LocalDateTime startAt) {
+
+        Professional professional = new Professional();
+        professional.setId(PROFESSIONAL_ID);
+
+        Appointment existing = new Appointment();
+        existing.setId(APPOINTMENT_ID);
+        existing.setCompanyId(COMPANY_ID);
+        existing.setProfessional(professional);
+        existing.setStatus(AppointmentStatus.SCHEDULED);
+        existing.setStartAt(startAt);
+        existing.setEndAt(startAt.plusMinutes(30));
+
+        when(appointmentRepository.findById(APPOINTMENT_ID)).thenReturn(Optional.of(existing));
+
+        return existing;
+    }
+
+    @Test
+    void update_canStillConfirmAnAppointmentBookedBeforeTheBlock() {
+
+        LocalDateTime startAt = LocalDate.now().plusDays(30).atTime(10, 0);
+        AppointmentDTO dto = buildValidDto(startAt);
+        dto.setStatus(AppointmentStatus.CONFIRMED);
+        Appointment existing = existingAppointment(startAt);
+
+        // lenient: the point is that the block is not even consulted here
+        org.mockito.Mockito.lenient().when(scheduleBlockRepository.findOverlapping(any(), any(), any(), any()))
+                .thenReturn(List.of(block(startAt, startAt.plusHours(2))));
+
+        appointmentService.update(APPOINTMENT_ID, dto);
+
+        assertThat(existing.getStatus()).isEqualTo(AppointmentStatus.CONFIRMED);
+    }
+
+    @Test
+    void update_throwsWhenReschedulingIntoABlockedPeriod() {
+
+        LocalDateTime startAt = LocalDate.now().plusDays(30).atTime(10, 0);
+        AppointmentDTO dto = buildValidDto(startAt);
+        existingAppointment(startAt.minusHours(1));
+
+        when(scheduleBlockRepository.findOverlapping(COMPANY_ID, PROFESSIONAL_ID, startAt, startAt.plusMinutes(30)))
+                .thenReturn(List.of(block(startAt, startAt.plusHours(2))));
+
+        assertThatThrownBy(() -> appointmentService.update(APPOINTMENT_ID, dto))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("bloqueado");
+    }
+
+    @Test
+    void update_throwsWhenReactivatingACancelledAppointmentInABlockedPeriod() {
+
+        LocalDateTime startAt = LocalDate.now().plusDays(30).atTime(10, 0);
+        AppointmentDTO dto = buildValidDto(startAt);
+        dto.setStatus(AppointmentStatus.SCHEDULED);
+        existingAppointment(startAt).setStatus(AppointmentStatus.CANCELLED);
+
+        when(scheduleBlockRepository.findOverlapping(COMPANY_ID, PROFESSIONAL_ID, startAt, startAt.plusMinutes(30)))
+                .thenReturn(List.of(block(startAt, startAt.plusHours(2))));
+
+        assertThatThrownBy(() -> appointmentService.update(APPOINTMENT_ID, dto))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("bloqueado");
     }
 
     private Appointment mineAppointment(AppointmentStatus status) {
