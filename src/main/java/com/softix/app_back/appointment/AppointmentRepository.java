@@ -63,6 +63,22 @@ public interface AppointmentRepository extends JpaRepository<Appointment, String
                            @Param("endAt") LocalDateTime endAt,
                            @Param("ignoreId") String ignoreId);
 
+    /** Appointments touching the period; a null professional counts the whole company. */
+    @Query("""
+            SELECT COUNT(a)
+            FROM Appointment a
+            WHERE a.companyId = :companyId
+            AND (:professionalId IS NULL OR a.professionalId = :professionalId)
+            AND a.status IN :statuses
+            AND a.startAt < :endAt
+            AND a.endAt > :startAt
+            """)
+    long countInPeriod(@Param("companyId") String companyId,
+                       @Param("professionalId") String professionalId,
+                       @Param("statuses") List<AppointmentStatus> statuses,
+                       @Param("startAt") LocalDateTime startAt,
+                       @Param("endAt") LocalDateTime endAt);
+
     List<Appointment> findByCompanyIdAndProfessionalIdAndStatusInAndStartAtLessThanAndEndAtGreaterThan(String companyId,
                                                                                                        String professionalId,
                                                                                                        List<AppointmentStatus> statuses,

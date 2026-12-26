@@ -19,6 +19,8 @@ import com.softix.app_back.notification.NotificationEventType;
 import com.softix.app_back.notification.NotificationService;
 import com.softix.app_back.professional.Professional;
 import com.softix.app_back.professional.ProfessionalRepository;
+import com.softix.app_back.schedule_block.ScheduleBlock;
+import com.softix.app_back.schedule_block.ScheduleBlockRepository;
 import com.softix.app_back.service_offering.ServiceOffering;
 import com.softix.app_back.service_offering.ServiceOfferingRepository;
 import com.softix.app_back.user.User;
@@ -64,6 +66,8 @@ public class AppointmentService {
     private final ServiceOfferingRepository serviceOfferingRepository;
 
     private final AvailabilityRepository availabilityRepository;
+
+    private final ScheduleBlockRepository scheduleBlockRepository;
 
     private final CompanyRepository companyRepository;
 
@@ -118,6 +122,7 @@ public class AppointmentService {
         LocalDateTime endAt = calculateEndAt(startAt, services);
 
         validateAvailability(professional.getId(), companyId, startAt, endAt);
+        validateNotBlocked(professional.getId(), companyId, startAt, endAt);
         validateConflict(professional.getId(), companyId, startAt, endAt, null);
 
         Appointment appointment = new Appointment();
@@ -163,6 +168,12 @@ public class AppointmentService {
 
             validateAvailability(professional.getId(), companyId, startAt, endAt);
             validateConflict(professional.getId(), companyId, startAt, endAt, id);
+
+            // An appointment booked before the block was created is kept, so it can still be
+            // confirmed or have its services edited in place; only taking up new time is refused
+            if (!BLOCKING_STATUSES.contains(previousStatus) || !fitsInCurrentPeriod(appointment, professional, startAt, endAt)) {
+                validateNotBlocked(professional.getId(), companyId, startAt, endAt);
+            }
 
         }
 
@@ -256,6 +267,8 @@ public class AppointmentService {
             booked = booked.stream().filter(appointment -> !ignoreAppointmentId.equals(appointment.getId())).toList();
         }
 
+        List<ScheduleBlock> blocks = scheduleBlockRepository.findOverlapping(companyId, professional.getId(), dayStart, dayEnd);
+
         List<String> slots = new ArrayList<>();
         LocalDateTime now = LocalDateTime.now();
 
@@ -270,8 +283,9 @@ public class AppointmentService {
 
                 boolean past = current.isBefore(now);
                 boolean conflict = hasConflict(booked, current, candidateEnd);
+                boolean blocked = isBlocked(blocks, current, candidateEnd);
 
-                if (!past && !conflict) {
+                if (!past && !conflict && !blocked) {
                     slots.add(formatTime(current.toLocalTime()));
                 }
 
@@ -393,6 +407,27 @@ public class AppointmentService {
 
     }
 
+    private void validateNotBlocked(String professionalId, String companyId, LocalDateTime startAt, LocalDateTime endAt) {
+
+        if (!scheduleBlockRepository.findOverlapping(companyId, professionalId, startAt, endAt).isEmpty()) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Este horário está bloqueado na agenda");
+        }
+
+    }
+
+    private boolean fitsInCurrentPeriod(Appointment appointment, Professional professional, LocalDateTime startAt, LocalDateTime endAt) {
+
+        return appointment.getProfessional() != null
+                && professional.getId().equals(appointment.getProfessional().getId())
+                && !startAt.isBefore(appointment.getStartAt())
+                && !endAt.isAfter(appointment.getEndAt());
+
+    }
+
+    private boolean isBlocked(List<ScheduleBlock> blocks, LocalDateTime startAt, LocalDateTime endAt) {
+        return blocks.stream().anyMatch(block -> block.getStartAt().isBefore(endAt) && block.getEndAt().isAfter(startAt));
+    }
+
     private boolean hasConflict(List<Appointment> appointments, LocalDateTime startAt, LocalDateTime endAt) {
         return appointments.stream().anyMatch(appointment -> appointment.getStartAt().isBefore(endAt) && appointment.getEndAt().isAfter(startAt));
     }
@@ -451,6 +486,7 @@ public class AppointmentService {
         LocalDateTime endAt = calculateEndAt(startAt, services);
 
         validateAvailability(professional.getId(), request.getCompanyId(), startAt, endAt);
+        validateNotBlocked(professional.getId(), request.getCompanyId(), startAt, endAt);
         validateConflict(professional.getId(), request.getCompanyId(), startAt, endAt, null);
 
         Appointment appointment = new Appointment();
