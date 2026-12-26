@@ -50,6 +50,11 @@ public class PermissionAspect {
             throw new BusinessException(HttpStatus.FORBIDDEN, ACCESS_DENIED_MESSAGE);
         }
 
+        // Without a company neither resolveCompanyId nor the tenant filter restricts anything
+        if (user.companyId() == null || user.companyId().isBlank()) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, ACCESS_DENIED_MESSAGE);
+        }
+
         UserPermission permission = userPermissionRepository
                 .findByUserIdAndModule(user.userId(), requiresPermission.module())
                 .orElse(null);

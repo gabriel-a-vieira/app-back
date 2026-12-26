@@ -1,13 +1,18 @@
 package com.softix.app_back.availability;
 
 import com.softix.app_back.professional.ProfessionalRepository;
+import com.softix.app_back.config.JWTUserData;
 import com.softix.app_back.shared.exception.BusinessException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.DayOfWeek;
 import java.time.LocalTime;
@@ -42,6 +47,21 @@ class AvailabilityServiceTest {
     private static final String PROFESSIONAL_ID = "prof-1";
     private static final String COMPANY_ID = "company-1";
     private static final String AVAILABILITY_ID = "avail-1";
+
+    @BeforeEach
+    void authenticate() {
+        authenticateAs("COMPANY_ADMIN", COMPANY_ID);
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private void authenticateAs(String role, String companyId) {
+        JWTUserData user = JWTUserData.builder().userId("caller-1").companyId(companyId).role(role).email("caller@softix.com").build();
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user, null));
+    }
 
     private AvailabilityDTO buildDto(LocalTime start, LocalTime end) {
 
@@ -119,6 +139,7 @@ class AvailabilityServiceTest {
 
         Availability existing = new Availability();
         existing.setId(AVAILABILITY_ID);
+        existing.setCompanyId(COMPANY_ID);
 
         when(availabilityRepository.findById(AVAILABILITY_ID)).thenReturn(java.util.Optional.of(existing));
         when(professionalRepository.existsByIdAndCompanyId(PROFESSIONAL_ID, COMPANY_ID)).thenReturn(true);
@@ -127,6 +148,19 @@ class AvailabilityServiceTest {
         availabilityService.update(AVAILABILITY_ID, dto);
 
         verify(availabilityRepository).existsOverlappingAvailability(COMPANY_ID, PROFESSIONAL_ID, DayOfWeek.MONDAY, LocalTime.of(9, 0), LocalTime.of(10, 0), AVAILABILITY_ID);
+    }
+
+    @Test
+    void findByIdAndUpdate_returnNotFoundForAnotherCompanysRecord() {
+
+        Availability other = new Availability();
+        other.setId(AVAILABILITY_ID);
+        other.setCompanyId("company-2");
+        when(availabilityRepository.findById(AVAILABILITY_ID)).thenReturn(java.util.Optional.of(other));
+
+        assertThatThrownBy(() -> availabilityService.findById(AVAILABILITY_ID)).hasMessageContaining("nao encontrada");
+        assertThatThrownBy(() -> availabilityService.update(AVAILABILITY_ID, buildDto(LocalTime.of(9, 0), LocalTime.of(10, 0)))).hasMessageContaining("nao encontrada");
+        verify(availabilityRepository, org.mockito.Mockito.never()).save(any());
     }
 
 }

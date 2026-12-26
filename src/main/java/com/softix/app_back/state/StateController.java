@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.softix.app_back.company.Company;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import utils.security.SecurityUtils;
 
 import java.util.List;
 
@@ -24,6 +25,8 @@ public class StateController {
 
     @PostMapping
     public ResponseEntity post(@RequestBody String jsonBody) {
+
+        SecurityUtils.requireMasterAdmin();
 
         if (jsonBody == null) return ResponseEntity.badRequest().body("Invalid JSON");
 

@@ -60,7 +60,7 @@ public class ClientService {
     }
 
     public ClientResponse findById(String id) {
-        Client client = clientRepository.findById(id).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Cliente nao encontrado"));
+        Client client = clientRepository.findById(id).filter(found -> SecurityUtils.canAccessCompany(found.getCompanyId())).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Cliente nao encontrado"));
 
         return toResponse(client);
     }
@@ -97,7 +97,7 @@ public class ClientService {
     @Transactional
     public ClientResponse update(String id, ClientRequest request) {
 
-        Client client = clientRepository.findById(id).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Cliente nao encontrado"));
+        Client client = clientRepository.findById(id).filter(found -> SecurityUtils.canAccessCompany(found.getCompanyId())).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Cliente nao encontrado"));
 
         String cpfCnpj = onlyNumbers(request.cpfCnpj());
 

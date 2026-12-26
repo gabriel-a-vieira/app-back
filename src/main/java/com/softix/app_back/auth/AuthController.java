@@ -21,7 +21,6 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 import com.softix.app_back.shared.exception.BusinessException;
-import utils.security.SecurityUtils;
 
 @RestController
 @RequestMapping("/auth")
@@ -68,15 +67,13 @@ public class AuthController {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Email ja cadastrado");
         }
 
-        String companyId = SecurityUtils.resolveCompanyId(request.companyId());
-
         User newUser = new User();
 
         newUser.setName(request.name());
         newUser.setEmail(request.email());
-        newUser.setRole(request.role() != null ? request.role() : UserRole.CLIENT);
+        // Public endpoint: staff accounts are only created through POST /users
+        newUser.setRole(UserRole.CLIENT);
         newUser.setPassword(passwordEncoder.encode(request.password()));
-        newUser.setCompanyId(companyId);
 
         userRepository.save(newUser);
 

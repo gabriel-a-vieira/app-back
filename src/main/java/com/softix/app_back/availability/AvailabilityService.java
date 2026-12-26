@@ -34,7 +34,7 @@ public class AvailabilityService {
     @Transactional(readOnly = true)
     public AvailabilityDTO findById(String id) {
 
-        Availability availability = availabilityRepository.findById(id).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Disponibilidade nao encontrada"));
+        Availability availability = availabilityRepository.findById(id).filter(found -> SecurityUtils.canAccessCompany(found.getCompanyId())).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Disponibilidade nao encontrada"));
 
         return new AvailabilityDTO(availability);
 
@@ -66,7 +66,7 @@ public class AvailabilityService {
     @Transactional
     public AvailabilityDTO update(String id, AvailabilityDTO dto) {
 
-        Availability availability = availabilityRepository.findById(id).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Disponibilidade nao encontrada"));
+        Availability availability = availabilityRepository.findById(id).filter(found -> SecurityUtils.canAccessCompany(found.getCompanyId())).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Disponibilidade nao encontrada"));
 
         String companyId = SecurityUtils.resolveCompanyId(dto.getCompanyId());
         validateCompany(companyId);

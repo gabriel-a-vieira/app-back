@@ -144,7 +144,7 @@ public class PermissionService {
 
     private User requireConfigurableUser(String userId) {
 
-        User user = userRepository.findById(userId)
+        User user = userRepository.findById(userId).filter(found -> SecurityUtils.canAccessCompany(found.getCompanyId()))
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "Usuario nao encontrado"));
 
         if (!CONFIGURABLE_ROLES.contains(user.getRole())) {

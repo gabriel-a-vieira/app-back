@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import utils.security.SecurityUtils;
 
 @RestController
 @RequestMapping("/country")
@@ -17,6 +18,8 @@ public class CountryController {
 
     @PostMapping
     public ResponseEntity post(@RequestBody String jsonBody) {
+
+        SecurityUtils.requireMasterAdmin();
 
         if (jsonBody == null) return ResponseEntity.badRequest().body("Invalid/Null JSON");
 
