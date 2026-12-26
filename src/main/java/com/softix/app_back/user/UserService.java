@@ -4,7 +4,6 @@ import lombok.RequiredArgsConstructor;
 import com.softix.app_back.client.Client;
 import com.softix.app_back.client.ClientRepository;
 import com.softix.app_back.client.ClientStatus;
-import com.softix.app_back.config.JWTUserData;
 import com.softix.app_back.person.Person;
 import com.softix.app_back.person.PersonService;
 import com.softix.app_back.professional.Professional;
@@ -39,13 +38,14 @@ public class UserService {
     @Transactional
     public UserResponse createUser(CreateUserRequest request) {
 
-        JWTUserData currentUser = SecurityUtils.currentUser();
+        requireCanManage(request.role());
 
         if (userRepository.existsByEmailIgnoreCase(request.email())) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Email ja cadastrado");
         }
 
         String companyId = SecurityUtils.resolveCompanyId(request.companyId());
+        requireCompanyForStaff(request.role(), companyId);
 
         User newUser = new User();
 
@@ -76,6 +76,10 @@ public class UserService {
 
         User user = findEntity(id);
 
+        requireCanManage(user.getRole());
+        requireCanManage(request.role());
+        requireCompanyForStaff(request.role(), user.getCompanyId());
+
         if (!user.getEmail().equalsIgnoreCase(request.email()) && userRepository.existsByEmailIgnoreCase(request.email())) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Email ja cadastrado");
         }
@@ -96,12 +100,45 @@ public class UserService {
 
     }
 
+    @Transactional
     public void deleteMany(List<String> ids) {
-        userRepository.deleteAllById(ids);
+
+        List<User> users = userRepository.findAllById(ids).stream().filter(user -> SecurityUtils.canAccessCompany(user.getCompanyId())).toList();
+
+        users.forEach(user -> requireCanManage(user.getRole()));
+
+        userRepository.deleteAll(users);
+
+    }
+
+    /** Nobody grants, edits or removes a role above their own. */
+    private void requireCanManage(UserRole role) {
+
+        boolean allowed = switch (role) {
+            case null -> true;
+            case MASTER_ADMIN -> SecurityUtils.isMasterAdmin();
+            case COMPANY_ADMIN -> SecurityUtils.isMasterAdmin() || UserRole.COMPANY_ADMIN.name().equals(SecurityUtils.role());
+            case PROFESSIONAL, CLIENT -> true;
+        };
+
+        if (!allowed) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "Você não tem permissão para gerenciar usuários com esta função.");
+        }
+
+    }
+
+    private void requireCompanyForStaff(UserRole role, String companyId) {
+
+        boolean staff = role == UserRole.COMPANY_ADMIN || role == UserRole.PROFESSIONAL;
+
+        if (staff && (companyId == null || companyId.isBlank())) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Empresa é obrigatória para esta função");
+        }
+
     }
 
     private User findEntity(String id) {
-        return userRepository.findById(id)
+        return userRepository.findById(id).filter(found -> SecurityUtils.canAccessCompany(found.getCompanyId()))
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Usuario nao encontrado"));
     }
 

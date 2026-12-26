@@ -11,7 +11,6 @@ import com.softix.app_back.person.PersonService;
 import com.softix.app_back.user.User;
 import com.softix.app_back.user.UserRepository;
 import com.softix.app_back.user.UserRole;
-import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -58,7 +57,7 @@ public class ProfessionalService {
 
     public ProfessionalResponse findById(String id) {
 
-        Professional professional = professionalRepository.findById(id)
+        Professional professional = professionalRepository.findById(id).filter(found -> SecurityUtils.canAccessCompany(found.getCompanyId()))
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Profissional nao encontrado"));
 
         return toResponse(professional);
@@ -112,16 +111,9 @@ public class ProfessionalService {
 
         if (dto.getPersonId() != null) {
 
-            if (BooleanUtils.isTrue(personRepository.existsById(dto.getPersonId()))) {
-
-                Person person = personRepository.findById(dto.getPersonId())
-                        .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "Pessoa nao encontrada"));
-
-                professional.setPerson(person);
-
-            } else {
-                throw new BusinessException(HttpStatus.BAD_REQUEST, "Pessoa nao encontrada");
-            }
+            professional.setPerson(personRepository.findById(dto.getPersonId())
+                    .filter(person -> companyId.equals(person.getCompanyId()))
+                    .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "Pessoa nao encontrada")));
 
         } else {
             professional.setPerson(setPerson(dto));
@@ -139,7 +131,7 @@ public class ProfessionalService {
     @Transactional
     public ProfessionalResponse update(String id, ProfessionalDTO dto) {
 
-        Professional professional = professionalRepository.findById(id)
+        Professional professional = professionalRepository.findById(id).filter(found -> SecurityUtils.canAccessCompany(found.getCompanyId()))
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Profissional nao encontrado"));
 
         Person person = professional.getPerson();

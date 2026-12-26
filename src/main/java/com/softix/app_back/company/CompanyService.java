@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.softix.app_back.shared.exception.BusinessException;
+import utils.security.SecurityUtils;
 
 import java.time.DayOfWeek;
 import java.util.*;
@@ -32,6 +33,8 @@ public class CompanyService {
     @Transactional(readOnly = true)
     public Page<CompanyAdminResponse> findAdminCompanies(CompanyType type, CompanyStatus status, String search, Pageable pageable) {
 
+        SecurityUtils.requireMasterAdmin();
+
         String normalizedSearch = StringUtils.trimToNull(search);
         return companyRepository.findAdminCompanies(type, status, normalizedSearch, pageable).map(CompanyAdminResponse::fromEntity);
 
@@ -40,6 +43,8 @@ public class CompanyService {
 
     @Transactional(readOnly = true)
     public CompanyAdminDetailResponse findAdminById(String id) {
+
+        SecurityUtils.requireMasterAdmin();
 
         Company company = findCompany(id);
 
@@ -54,6 +59,8 @@ public class CompanyService {
 
     @Transactional
     public CompanyAdminDetailResponse save(CompanySaveRequest request) {
+
+        SecurityUtils.requireMasterAdmin();
 
         validateRequiredFields(request);
 
@@ -79,6 +86,8 @@ public class CompanyService {
     @Transactional
     public CompanyAdminDetailResponse update(String id, CompanySaveRequest request) {
 
+        SecurityUtils.requireMasterAdmin();
+
         validateRequiredFields(request);
 
         Company company = findCompany(id);
@@ -103,6 +112,8 @@ public class CompanyService {
 
     @Transactional
     public void deactivateMany(List<String> ids) {
+
+        SecurityUtils.requireMasterAdmin();
 
         if (ids == null || ids.isEmpty()) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Nenhuma empresa informada");

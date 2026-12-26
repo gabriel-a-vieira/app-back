@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import utils.security.SecurityUtils;
 
 import java.util.List;
 
@@ -28,6 +29,8 @@ public class CityController {
 
     @PostMapping
     public ResponseEntity post(@RequestBody String jsonBody) {
+
+        SecurityUtils.requireMasterAdmin();
 
         if (jsonBody == null) return ResponseEntity.badRequest().body("Invalid JSON");
 

@@ -3,15 +3,21 @@ package com.softix.app_back.company;
 import com.softix.app_back.city.City;
 import com.softix.app_back.city.CityRepository;
 import com.softix.app_back.company.favorite.CompanyFavoriteService;
+import com.softix.app_back.config.JWTUserData;
 import com.softix.app_back.shared.exception.BusinessException;
 import com.softix.app_back.state.State;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,6 +51,21 @@ class CompanyServiceTest {
     private CompanyService companyService;
 
     private static final String CITY_ID = "city-1";
+
+    @BeforeEach
+    void authenticate() {
+        authenticateAs("MASTER_ADMIN", null);
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private void authenticateAs(String role, String companyId) {
+        JWTUserData user = JWTUserData.builder().userId("caller-1").companyId(companyId).role(role).email("caller@softix.com").build();
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user, null));
+    }
 
     private City buildCity() {
 
@@ -126,6 +147,23 @@ class CompanyServiceTest {
                 .hasMessageContaining("Cidade nao encontrada");
 
         verify(companyRepository, never()).save(any());
+    }
+
+    @Test
+    void adminOperations_areForbiddenForAnyoneButMasterAdmin() {
+
+        for (String role : List.of("CLIENT", "PROFESSIONAL", "COMPANY_ADMIN")) {
+
+            authenticateAs(role, "company-1");
+
+            assertThatThrownBy(() -> companyService.findAdminCompanies(null, null, null, null)).hasMessageContaining("administrador da plataforma");
+            assertThatThrownBy(() -> companyService.findAdminById("company-1")).hasMessageContaining("administrador da plataforma");
+            assertThatThrownBy(() -> companyService.save(buildRequest())).hasMessageContaining("administrador da plataforma");
+            assertThatThrownBy(() -> companyService.update("company-1", buildRequest())).hasMessageContaining("administrador da plataforma");
+            assertThatThrownBy(() -> companyService.deactivateMany(List.of("company-1"))).hasMessageContaining("administrador da plataforma");
+        }
+
+        org.mockito.Mockito.verifyNoInteractions(companyRepository);
     }
 
 }

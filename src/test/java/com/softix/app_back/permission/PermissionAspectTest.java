@@ -147,4 +147,15 @@ class PermissionAspectTest {
                 .extracting(ex -> ((BusinessException) ex).getStatus())
                 .isEqualTo(HttpStatus.FORBIDDEN);
     }
+
+    @Test
+    void checkPermission_deniesStaffWithoutACompany() {
+        JWTUserData user = JWTUserData.builder().userId(USER_ID).role("COMPANY_ADMIN").email("user@softix.com").build();
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user, null));
+
+        assertThatThrownBy(() -> permissionAspect.checkPermission(requiresPermission("annotatedCreateClient")))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getStatus())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+    }
 }

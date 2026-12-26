@@ -168,4 +168,30 @@ class ProfessionalServiceTest {
         assertThat(result.getContent()).extracting(ProfessionalResponse::companyId).containsExactly("company-1");
     }
 
+    @Test
+    void findByIdAndUpdate_returnNotFoundForAnotherCompanysProfessional() {
+
+        authenticateAs("COMPANY_ADMIN", "own-company");
+        Professional other = new Professional();
+        other.setCompanyId("other-company");
+        when(professionalRepository.findById("prof-1")).thenReturn(java.util.Optional.of(other));
+
+        assertThatThrownBy(() -> professionalService.findById("prof-1")).hasMessageContaining("nao encontrado");
+        assertThatThrownBy(() -> professionalService.update("prof-1", buildDto(null))).hasMessageContaining("nao encontrado");
+        verify(professionalRepository, never()).save(any());
+    }
+
+    @Test
+    void save_rejectsAPersonFromAnotherCompany() {
+
+        authenticateAs("COMPANY_ADMIN", "own-company");
+        Person person = new Person();
+        person.setCompanyId("other-company");
+        when(personRepository.findById("person-1")).thenReturn(java.util.Optional.of(person));
+        ProfessionalDTO dto = buildDto(null);
+        dto.setPersonId("person-1");
+
+        assertThatThrownBy(() -> professionalService.save(dto)).hasMessageContaining("Pessoa nao encontrada");
+    }
+
 }

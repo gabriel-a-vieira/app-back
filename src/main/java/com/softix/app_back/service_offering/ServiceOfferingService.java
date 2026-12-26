@@ -32,7 +32,7 @@ public class ServiceOfferingService {
 
     public ServiceOfferingDTO findById(String id) {
 
-        ServiceOffering serviceOffering = serviceOfferingRepository.findById(id).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Servico nao encontrado"));
+        ServiceOffering serviceOffering = serviceOfferingRepository.findById(id).filter(found -> SecurityUtils.canAccessCompany(found.getCompanyId())).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Servico nao encontrado"));
 
         return new ServiceOfferingDTO(serviceOffering);
 
@@ -68,7 +68,7 @@ public class ServiceOfferingService {
     @Transactional
     public ServiceOfferingDTO update(String id, ServiceOfferingDTO dto) {
 
-        ServiceOffering serviceOffering = serviceOfferingRepository.findById(id).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Servico nao encontrado"));
+        ServiceOffering serviceOffering = serviceOfferingRepository.findById(id).filter(found -> SecurityUtils.canAccessCompany(found.getCompanyId())).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Servico nao encontrado"));
 
         String name = dto.getName().trim();
 

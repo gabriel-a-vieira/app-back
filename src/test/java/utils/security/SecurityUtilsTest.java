@@ -76,4 +76,21 @@ class SecurityUtilsTest {
         assertThat(SecurityUtils.role()).isEqualTo("PROFESSIONAL");
     }
 
+    @Test
+    void canAccessCompany_isLimitedToTheOwnCompanyExceptForMasterAdmin() {
+
+        assertThat(SecurityUtils.canAccessCompany("own-company")).isFalse();
+
+        authenticateAs("COMPANY_ADMIN", "own-company");
+        assertThat(SecurityUtils.canAccessCompany("own-company")).isTrue();
+        assertThat(SecurityUtils.canAccessCompany("other-company")).isFalse();
+        assertThat(SecurityUtils.canAccessCompany(null)).isFalse();
+
+        authenticateAs("COMPANY_ADMIN", null);
+        assertThat(SecurityUtils.canAccessCompany(null)).isFalse();
+
+        authenticateAs("MASTER_ADMIN", null);
+        assertThat(SecurityUtils.canAccessCompany("other-company")).isTrue();
+    }
+
 }

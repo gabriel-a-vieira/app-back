@@ -67,6 +67,7 @@ class PermissionServiceTest {
     private User buildTargetUser(UserRole role) {
         User user = new User();
         user.setId(TARGET_USER_ID);
+        user.setCompanyId("company-1");
         user.setName("Profissional Teste");
         user.setEmail("profissional@softix.com");
         user.setRole(role);
@@ -323,5 +324,16 @@ class PermissionServiceTest {
         Map<SystemModule, ModulePermissionResponse> permissions = permissionService.findMyPermissions();
 
         assertThat(permissions).isEmpty();
+    }
+
+    @Test
+    void userMatrix_isNotReachableForAnotherCompanysUser() {
+        authenticateAs("COMPANY_ADMIN");
+        User other = buildTargetUser(UserRole.PROFESSIONAL);
+        other.setCompanyId("company-2");
+        when(userRepository.findById(TARGET_USER_ID)).thenReturn(Optional.of(other));
+
+        assertThatThrownBy(() -> permissionService.findUserMatrix(TARGET_USER_ID)).hasMessageContaining("nao encontrado");
+        assertThatThrownBy(() -> permissionService.updateUserMatrix(TARGET_USER_ID, List.of())).hasMessageContaining("nao encontrado");
     }
 }

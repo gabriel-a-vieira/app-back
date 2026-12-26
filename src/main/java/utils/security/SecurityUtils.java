@@ -1,6 +1,8 @@
 package utils.security;
 
 import com.softix.app_back.config.JWTUserData;
+import com.softix.app_back.shared.exception.BusinessException;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
@@ -35,6 +37,31 @@ public final class SecurityUtils {
     public static boolean isMasterAdmin() {
         JWTUserData user = currentUser();
         return user != null && "MASTER_ADMIN".equalsIgnoreCase(user.role());
+    }
+
+    /**
+     * Whether the logged-in user may touch a record of the given company. Must be
+     * checked on every lookup by id: Hibernate's tenant filter only applies to
+     * queries, never to findById.
+     */
+    public static boolean canAccessCompany(String companyId) {
+
+        JWTUserData user = currentUser();
+
+        if (user == null) {
+            return false;
+        }
+
+        return isMasterAdmin() || (user.companyId() != null && user.companyId().equals(companyId));
+
+    }
+
+    public static void requireMasterAdmin() {
+
+        if (!isMasterAdmin()) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "Apenas o administrador da plataforma pode executar esta ação.");
+        }
+
     }
 
     public static String resolveCompanyId(String requestedCompanyId) {
