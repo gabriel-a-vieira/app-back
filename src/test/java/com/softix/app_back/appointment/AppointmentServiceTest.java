@@ -21,6 +21,7 @@ import com.softix.app_back.schedule_block.ScheduleBlockRepository;
 import com.softix.app_back.service_offering.ServiceOffering;
 import com.softix.app_back.service_offering.ServiceOfferingRepository;
 import com.softix.app_back.shared.exception.BusinessException;
+import com.softix.app_back.shared.time.BusinessClock;
 import com.softix.app_back.user.User;
 import com.softix.app_back.user.UserRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -102,6 +103,9 @@ class AppointmentServiceTest {
 
     @Spy
     private CalendarInviteBuilder calendarInviteBuilder = new CalendarInviteBuilder("America/Sao_Paulo");
+
+    @Spy
+    private BusinessClock businessClock = new BusinessClock("America/Sao_Paulo");
 
     @InjectMocks
     private AppointmentService appointmentService;
@@ -389,6 +393,130 @@ class AppointmentServiceTest {
         assertThat(event.getType()).isEqualTo(NotificationEventType.APPOINTMENT_RESCHEDULED);
         assertThat(event.getPreviousStartAt()).isEqualTo(previousStartAt);
         assertThat(event.getAppointmentStartAt()).isEqualTo(newStartAt);
+    }
+
+    @Test
+    void update_keepsThePriceAndDurationTheAppointmentWasBookedWith() {
+
+        LocalDateTime startAt = LocalDate.now().minusDays(1).atTime(10, 0);
+        AppointmentDTO dto = buildValidDto(startAt);
+        dto.setStatus(AppointmentStatus.COMPLETED);
+        Appointment existing = existingAppointment(startAt);
+
+        AppointmentServiceItem booked = new AppointmentServiceItem();
+        booked.setServiceOfferingId(SERVICE_ID);
+        booked.setPrice(40.0);
+        booked.setDurationMinutes(45);
+        when(appointmentServiceItemRepository.findByAppointmentIdOrderByExecutionOrderAsc(APPOINTMENT_ID)).thenReturn(List.of(booked));
+
+        appointmentService.update(APPOINTMENT_ID, dto);
+
+        verify(appointmentServiceItemRepository).saveAll(org.mockito.ArgumentMatchers.<Iterable<AppointmentServiceItem>>argThat(items -> {
+            AppointmentServiceItem item = items.iterator().next();
+            return item.getPrice() == 40.0 && item.getDurationMinutes() == 45;
+        }));
+        assertThat(existing.getEndAt()).isEqualTo(startAt.plusMinutes(45));
+        assertThat(existing.getStatus()).isEqualTo(AppointmentStatus.COMPLETED);
+    }
+
+    @Test
+    void update_refusesToCompleteAnAppointmentThatHasNotStarted() {
+
+        LocalDateTime startAt = LocalDate.now().plusDays(30).atTime(10, 0);
+        AppointmentDTO dto = buildValidDto(startAt);
+        dto.setStatus(AppointmentStatus.COMPLETED);
+        existingAppointment(startAt);
+
+        assertThatThrownBy(() -> appointmentService.update(APPOINTMENT_ID, dto)).hasMessageContaining("ainda não começou");
+        verify(appointmentRepository, never()).save(any());
+    }
+
+    private Appointment pastAppointment(AppointmentStatus status) {
+
+        Appointment appointment = new Appointment();
+        appointment.setId(APPOINTMENT_ID);
+        appointment.setCompanyId(COMPANY_ID);
+        appointment.setStatus(status);
+        appointment.setStartAt(businessClock.now().minusHours(1));
+
+        return appointment;
+    }
+
+    @Test
+    void registerOutcome_marksNoShowWithoutNotifyingAnyone() {
+
+        authenticateAs("COMPANY_ADMIN", COMPANY_ID);
+        Appointment appointment = pastAppointment(AppointmentStatus.CONFIRMED);
+        when(appointmentRepository.findByIdInAndCompanyId(List.of(APPOINTMENT_ID), COMPANY_ID)).thenReturn(List.of(appointment));
+
+        appointmentService.registerOutcome(List.of(APPOINTMENT_ID), AppointmentStatus.NO_SHOW);
+
+        assertThat(appointment.getStatus()).isEqualTo(AppointmentStatus.NO_SHOW);
+        verify(notificationService, never()).notify(any());
+    }
+
+    @Test
+    void registerOutcome_correctsAnAutomaticallyCompletedAppointment() {
+
+        Appointment appointment = pastAppointment(AppointmentStatus.COMPLETED);
+        when(appointmentRepository.findByIdIn(List.of(APPOINTMENT_ID))).thenReturn(List.of(appointment));
+
+        appointmentService.registerOutcome(List.of(APPOINTMENT_ID), AppointmentStatus.NO_SHOW);
+
+        assertThat(appointment.getStatus()).isEqualTo(AppointmentStatus.NO_SHOW);
+    }
+
+    @Test
+    void registerOutcome_refusesFutureAndCancelledAppointmentsAndOtherStatuses() {
+
+        List<String> ids = List.of(APPOINTMENT_ID);
+        Appointment future = pastAppointment(AppointmentStatus.SCHEDULED);
+        future.setStartAt(businessClock.now().plusHours(1));
+        Appointment cancelled = pastAppointment(AppointmentStatus.CANCELLED);
+        when(appointmentRepository.findByIdIn(ids)).thenReturn(List.of(future), List.of(cancelled));
+
+        assertThatThrownBy(() -> appointmentService.registerOutcome(ids, AppointmentStatus.COMPLETED)).hasMessageContaining("ainda não começou");
+        assertThatThrownBy(() -> appointmentService.registerOutcome(ids, AppointmentStatus.COMPLETED)).hasMessageContaining("cancelado");
+        assertThatThrownBy(() -> appointmentService.registerOutcome(ids, AppointmentStatus.CANCELLED)).isInstanceOf(BusinessException.class);
+        verify(appointmentRepository, never()).saveAll(any());
+    }
+
+    @Test
+    void cancelMany_recordsThatTheCompanyCancelled() {
+
+        authenticateAs("COMPANY_ADMIN", COMPANY_ID);
+        Appointment appointment = pastAppointment(AppointmentStatus.SCHEDULED);
+        when(appointmentRepository.findByIdInAndCompanyId(List.of(APPOINTMENT_ID), COMPANY_ID)).thenReturn(List.of(appointment));
+
+        appointmentService.cancelMany(List.of(APPOINTMENT_ID));
+
+        assertThat(appointment.getCancelledBy()).isEqualTo(CancelledBy.COMPANY);
+        assertThat(appointment.getCancelledByUserId()).isEqualTo("user-1");
+        assertThat(appointment.getCancelledAt()).isNotNull();
+    }
+
+    @Test
+    void cancelMine_recordsThatTheClientCancelled() {
+
+        authenticateAs("CLIENT", null);
+        Appointment appointment = pastAppointment(AppointmentStatus.SCHEDULED);
+        when(appointmentRepository.findMineById(APPOINTMENT_ID, "user-1")).thenReturn(Optional.of(appointment));
+
+        appointmentService.cancelMine(APPOINTMENT_ID);
+
+        assertThat(appointment.getCancelledBy()).isEqualTo(CancelledBy.CLIENT);
+        assertThat(appointment.getCancelledByUserId()).isEqualTo("user-1");
+    }
+
+    @Test
+    void cancelMine_cannotEraseANoShow() {
+
+        authenticateAs("CLIENT", null);
+        Appointment appointment = pastAppointment(AppointmentStatus.NO_SHOW);
+        when(appointmentRepository.findMineById(APPOINTMENT_ID, "user-1")).thenReturn(Optional.of(appointment));
+
+        assertThatThrownBy(() -> appointmentService.cancelMine(APPOINTMENT_ID)).isInstanceOf(BusinessException.class);
+        assertThat(appointment.getStatus()).isEqualTo(AppointmentStatus.NO_SHOW);
     }
 
     @Test

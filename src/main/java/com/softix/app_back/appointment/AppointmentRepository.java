@@ -3,8 +3,10 @@ package com.softix.app_back.appointment;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.Collection;
@@ -41,6 +43,38 @@ public interface AppointmentRepository extends JpaRepository<Appointment, String
                                    @Param("dateFrom") LocalDateTime dateFrom,
                                    @Param("dateTo") LocalDateTime dateTo,
                                    Pageable pageable);
+
+    /** Appointments that already started and were never closed as attended or no-show. */
+    @Query("""
+            SELECT a
+            FROM Appointment a
+            LEFT JOIN a.client client
+            LEFT JOIN client.person clientPerson
+            LEFT JOIN a.professional professional
+            LEFT JOIN professional.person professionalPerson
+            WHERE (:companyId IS NULL OR a.companyId = :companyId)
+            AND a.status IN :statuses
+            AND a.startAt <= :now
+            AND (:search IS NULL OR :search = '' OR LOWER(clientPerson.name) LIKE LOWER(CONCAT('%', :search, '%'))
+                OR LOWER(professionalPerson.name) LIKE LOWER(CONCAT('%', :search, '%')))
+            """)
+    Page<Appointment> findAwaitingOutcome(@Param("companyId") String companyId,
+                                          @Param("search") String search,
+                                          @Param("statuses") List<AppointmentStatus> statuses,
+                                          @Param("now") LocalDateTime now,
+                                          Pageable pageable);
+
+    /** Bumps the version so that an edit opened before this does not overwrite the new status. */
+    @Transactional
+    @Modifying
+    @Query("""
+            UPDATE Appointment a
+            SET a.status = com.softix.app_back.appointment.AppointmentStatus.COMPLETED,
+                a.version = COALESCE(a.version, 0) + 1
+            WHERE a.status IN :statuses
+            AND a.endAt < :limit
+            """)
+    int completeEndedBefore(@Param("limit") LocalDateTime limit, @Param("statuses") List<AppointmentStatus> statuses);
 
     @Query("""
             SELECT CASE

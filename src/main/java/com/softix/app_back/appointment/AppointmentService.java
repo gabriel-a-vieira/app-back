@@ -27,6 +27,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.softix.app_back.shared.exception.BusinessException;
+import com.softix.app_back.shared.time.BusinessClock;
+import com.softix.app_back.config.JWTUserData;
 import utils.security.SecurityUtils;
 
 import java.time.DayOfWeek;
@@ -45,6 +47,9 @@ import java.util.stream.Collectors;
 public class AppointmentService {
 
     private static final List<AppointmentStatus> BLOCKING_STATUSES = List.of(AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED);
+
+    /** How an appointment that took place can end. */
+    private static final List<AppointmentStatus> OUTCOME_STATUSES = List.of(AppointmentStatus.COMPLETED, AppointmentStatus.NO_SHOW);
 
     private static final int SLOT_INTERVAL_MINUTES = 15;
 
@@ -72,6 +77,8 @@ public class AppointmentService {
 
     private final CalendarInviteBuilder calendarInviteBuilder;
 
+    private final BusinessClock businessClock;
+
     @Transactional(readOnly = true)
     public Page<AppointmentDTO> findAll(String search, String status, String clientId, String professionalId, LocalDate dateFrom, LocalDate dateTo, String companyId, Pageable pageable) {
 
@@ -84,6 +91,14 @@ public class AppointmentService {
         LocalDateTime dateToTime = dateTo != null ? dateTo.plusDays(1).atStartOfDay() : LocalDateTime.now().plusDays(7);
 
         return appointmentRepository.findAdvanced(resolvedCompanyId, search, parsedStatus, clientId, professionalId, dateFromTime, dateToTime, pageable).map(appointmentMapper::toDTO);
+
+    }
+
+    @Transactional(readOnly = true)
+    public Page<AppointmentDTO> findAwaitingOutcome(String search, String companyId, Pageable pageable) {
+
+        return appointmentRepository.findAwaitingOutcome(SecurityUtils.resolveCompanyId(companyId), search, BLOCKING_STATUSES, businessClock.now(), pageable)
+                .map(appointmentMapper::toDTO);
 
     }
 
@@ -151,8 +166,13 @@ public class AppointmentService {
         AppointmentStatus previousStatus = appointment.getStatus();
         Professional previousProfessional = appointment.getProfessional();
 
+        Map<String, AppointmentServiceItem> previousItems = appointmentServiceItemRepository.findByAppointmentIdOrderByExecutionOrderAsc(id).stream()
+                .collect(Collectors.toMap(AppointmentServiceItem::getServiceOfferingId, Function.identity(), (first, second) -> first));
+
+        List<AppointmentServiceItem> items = buildServiceItems(appointment, services, companyId, previousItems);
+
         LocalDateTime startAt = dto.getStartAt();
-        LocalDateTime endAt = calculateEndAt(startAt, services);
+        LocalDateTime endAt = calculateEndAt(startAt, items.stream().mapToInt(AppointmentServiceItem::getDurationMinutes).sum());
 
         AppointmentStatus newStatus = dto.getStatus() != null ? dto.getStatus() : appointment.getStatus();
 
@@ -169,22 +189,84 @@ public class AppointmentService {
 
         }
 
+        if (OUTCOME_STATUSES.contains(newStatus) && newStatus != previousStatus) {
+            validateStarted(startAt);
+        }
+
         appointment.setClient(client);
         appointment.setProfessional(professional);
         appointment.setStartAt(startAt);
         appointment.setEndAt(endAt);
-        appointment.setStatus(newStatus);
+
+        if (newStatus == AppointmentStatus.CANCELLED) {
+            appointment.cancel(CancelledBy.COMPANY, currentUserId(), businessClock.now());
+        } else {
+            appointment.changeStatus(newStatus);
+        }
 
         appointmentRepository.save(appointment);
 
         appointmentServiceItemRepository.deleteByAppointmentId(id);
 
-        saveServiceItems(appointment, services, companyId);
+        appointmentServiceItemRepository.saveAll(items);
 
         appointmentNotifier.updated(appointment, services, previousStartAt, previousProfessional, previousStatus);
 
         return appointmentMapper.toDTO(appointment);
 
+    }
+
+    /** Closes appointments that took place, or corrects how they were closed. Nobody is notified. */
+    @Transactional
+    public void registerOutcome(List<String> ids, AppointmentStatus outcome) {
+
+        if (!OUTCOME_STATUSES.contains(outcome)) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Informe se o agendamento foi concluído ou se o cliente não compareceu");
+        }
+
+        List<Appointment> appointments = findAccessible(ids);
+
+        if (appointments.isEmpty()) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "Agendamento nao encontrado");
+        }
+
+        for (Appointment appointment : appointments) {
+
+            if (appointment.getStatus() == AppointmentStatus.CANCELLED) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST, "Agendamento cancelado não pode ser concluído nem marcado como falta");
+            }
+
+            validateStarted(appointment.getStartAt());
+
+            appointment.changeStatus(outcome);
+
+        }
+
+        appointmentRepository.saveAll(appointments);
+
+    }
+
+    private List<Appointment> findAccessible(List<String> ids) {
+
+        String companyId = SecurityUtils.resolveCompanyId(null);
+
+        return companyId == null || companyId.isBlank()
+                ? appointmentRepository.findByIdIn(ids)
+                : appointmentRepository.findByIdInAndCompanyId(ids, companyId);
+
+    }
+
+    private void validateStarted(LocalDateTime startAt) {
+
+        if (startAt.isAfter(businessClock.now())) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "O agendamento ainda não começou");
+        }
+
+    }
+
+    private static String currentUserId() {
+        JWTUserData user = SecurityUtils.currentUser();
+        return user != null ? user.userId() : null;
     }
 
     @Transactional
@@ -194,15 +276,7 @@ public class AppointmentService {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Nenhum agendamento informado");
         }
 
-        String companyId = SecurityUtils.resolveCompanyId(null);
-        List<Appointment> appointments;
-
-        if (companyId == null || companyId.isBlank()) {
-            appointments = appointmentRepository.findByIdIn(ids);
-        } else {
-            appointments = appointmentRepository.findByIdInAndCompanyId(ids, companyId);
-        }
-
+        List<Appointment> appointments = findAccessible(ids);
         List<Appointment> toNotify = new ArrayList<>();
 
         for (Appointment appointment : appointments) {
@@ -215,7 +289,7 @@ public class AppointmentService {
                 toNotify.add(appointment);
             }
 
-            appointment.setStatus(AppointmentStatus.CANCELLED);
+            appointment.cancel(CancelledBy.COMPANY, currentUserId(), businessClock.now());
 
         }
 
@@ -328,6 +402,14 @@ public class AppointmentService {
     }
 
     private void saveServiceItems(Appointment appointment, List<ServiceOffering> services, String companyId) {
+        appointmentServiceItemRepository.saveAll(buildServiceItems(appointment, services, companyId, Map.of()));
+    }
+
+    /**
+     * Services already in the appointment keep the price and duration they were
+     * booked with, so a later price change never rewrites past revenue.
+     */
+    private List<AppointmentServiceItem> buildServiceItems(Appointment appointment, List<ServiceOffering> services, String companyId, Map<String, AppointmentServiceItem> previousItems) {
 
         List<AppointmentServiceItem> items = new ArrayList<>();
 
@@ -335,25 +417,28 @@ public class AppointmentService {
 
         for (ServiceOffering service : services) {
 
+            AppointmentServiceItem previous = previousItems.get(service.getId());
             AppointmentServiceItem item = new AppointmentServiceItem();
 
             item.setCompanyId(companyId);
             item.setAppointment(appointment);
             item.setServiceOffering(service);
-            item.setDurationMinutes(service.getDurationMinutes());
-            item.setPrice(service.getPrice());
+            item.setDurationMinutes(previous != null && previous.getDurationMinutes() != null ? previous.getDurationMinutes() : service.getDurationMinutes());
+            item.setPrice(previous != null && previous.getPrice() != null ? previous.getPrice() : service.getPrice());
             item.setExecutionOrder(order++);
             items.add(item);
 
         }
 
-        appointmentServiceItemRepository.saveAll(items);
+        return items;
 
     }
 
     private LocalDateTime calculateEndAt(LocalDateTime startAt, List<ServiceOffering> services) {
+        return calculateEndAt(startAt, calculateTotalMinutes(services));
+    }
 
-        int totalMinutes = calculateTotalMinutes(services);
+    private LocalDateTime calculateEndAt(LocalDateTime startAt, int totalMinutes) {
 
         LocalDateTime endAt = startAt.plusMinutes(totalMinutes);
 
@@ -525,11 +610,15 @@ public class AppointmentService {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Agendamento concluido nao pode ser cancelado");
         }
 
+        if (appointment.getStatus() == AppointmentStatus.NO_SHOW) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Este agendamento já foi encerrado e não pode ser cancelado");
+        }
+
         if (appointment.getStatus() == AppointmentStatus.CANCELLED) {
             return;
         }
 
-        appointment.setStatus(AppointmentStatus.CANCELLED);
+        appointment.cancel(CancelledBy.CLIENT, userId, businessClock.now());
 
         appointmentRepository.save(appointment);
 
