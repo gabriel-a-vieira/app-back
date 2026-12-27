@@ -50,4 +50,39 @@ public class Appointment extends TenantEntity {
     @Column(name = "prefers_silence", nullable = false)
     private Boolean prefersSilence = false;
 
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+
+    /** Null on appointments cancelled before this was recorded. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "cancelled_by", length = 20)
+    private CancelledBy cancelledBy;
+
+    @Column(name = "cancelled_by_user_id", length = 38)
+    private String cancelledByUserId;
+
+    /** Keeps the original author when the appointment was already cancelled. */
+    public void cancel(CancelledBy cancelledBy, String userId, LocalDateTime cancelledAt) {
+
+        if (status == AppointmentStatus.CANCELLED) {
+            return;
+        }
+
+        this.status = AppointmentStatus.CANCELLED;
+        this.cancelledBy = cancelledBy;
+        this.cancelledByUserId = userId;
+        this.cancelledAt = cancelledAt;
+
+    }
+
+    /** Moves to any status other than cancelled, forgetting a previous cancellation. */
+    public void changeStatus(AppointmentStatus status) {
+
+        this.status = status;
+        this.cancelledBy = null;
+        this.cancelledByUserId = null;
+        this.cancelledAt = null;
+
+    }
+
 }

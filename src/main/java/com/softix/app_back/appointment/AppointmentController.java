@@ -37,6 +37,16 @@ public class AppointmentController {
     }
 
     @RequiresPermission(module = SystemModule.APPOINTMENT, action = CrudAction.LIST)
+    @GetMapping("/awaiting-outcome")
+    public Page<AppointmentDTO> findAwaitingOutcome(@RequestParam(required = false) String search, @RequestParam(required = false) String companyId, @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "10") int size) {
+
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "startAt"));
+
+        return appointmentService.findAwaitingOutcome(search, companyId, pageable);
+
+    }
+
+    @RequiresPermission(module = SystemModule.APPOINTMENT, action = CrudAction.LIST)
     @GetMapping("/{id}")
     public AppointmentDTO findById(@PathVariable String id) {
         return appointmentService.findById(id);
@@ -53,6 +63,13 @@ public class AppointmentController {
     @PutMapping("/{id}")
     public AppointmentDTO update(@PathVariable String id, @Valid @RequestBody AppointmentDTO dto) {
         return appointmentService.update(id, dto);
+    }
+
+    @RequiresPermission(module = SystemModule.APPOINTMENT, action = CrudAction.UPDATE)
+    @PatchMapping("/status")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void registerOutcome(@Valid @RequestBody AppointmentStatusRequest request) {
+        appointmentService.registerOutcome(request.ids(), request.status());
     }
 
     @RequiresPermission(module = SystemModule.APPOINTMENT, action = CrudAction.DELETE)
