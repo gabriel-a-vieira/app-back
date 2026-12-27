@@ -12,5 +12,6 @@ public enum SystemModule {
     AVAILABILITY,
     PRODUCT,
     USER,
-    APPOINTMENT
+    APPOINTMENT,
+    REPORT
 }
